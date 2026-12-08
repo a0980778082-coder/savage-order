@@ -466,7 +466,24 @@
       }
     },30000);
   }
+  // Accept only Apps Script HTTPS responses from the intended iframe (or its
+  // nested sandbox), never unrelated windows with a matching message payload.
+  function trustedApiMessage(event, frame) {
+    if (!frame || !event.source) return false;
+    if (!/^https:\/\/(?:script\.google\.com|script\.googleusercontent\.com|[a-z0-9-]+-script\.googleusercontent\.com)$/.test(event.origin)) return false;
+    try {
+      let source=event.source;
+      for(let depth=0;depth<8&&source;depth++){
+        if(source===frame.contentWindow)return true;
+        const parent=source.parent;
+        if(!parent||parent===source)break;
+        source=parent;
+      }
+    } catch (_) {}
+    return false;
+  }
   async function handleSubmitResponse(event){
+    if(!trustedApiMessage(event,$('submitFrame')))return;
     if(!event.data||event.data.source!=='savage-order-api')return;
     const d=event.data;
     if(d.action==='spinReward'){handleSpinResponse(d);return}
