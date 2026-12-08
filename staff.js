@@ -148,11 +148,28 @@
     });
   }
 
+  // Accept only Apps Script HTTPS responses from the intended iframe (or its
+  // nested sandbox), never unrelated windows with a matching message payload.
+  function trustedApiMessage(event, frame) {
+    if (!frame || !event.source) return false;
+    if (!/^https:\/\/(?:script\.google\.com|script\.googleusercontent\.com|[a-z0-9-]+-script\.googleusercontent\.com)$/.test(event.origin)) return false;
+    try {
+      let source=event.source;
+      for(let depth=0;depth<8&&source;depth++){
+        if(source===frame.contentWindow)return true;
+        const parent=source.parent;
+        if(!parent||parent===source)break;
+        source=parent;
+      }
+    } catch (_) {}
+    return false;
+  }
   window.addEventListener('message', event => {
     let d = event.data;
     if (typeof d === 'string') { try { d = JSON.parse(d); } catch (ignore) {} }
     if (!d || d.source !== 'savage-order-api' || !d.requestId) return;
     const req = pendingRequests.get(d.requestId); if (!req) return;
+    if(!trustedApiMessage(event,req.frame))return;
     clearTimeout(req.timer); pendingRequests.delete(d.requestId);
     if (req.cleanup) req.cleanup(); else { req.frame.remove(); req.form.remove(); }
     d.ok ? req.resolve(d) : req.reject(new Error(d.error || '操作失敗'));
