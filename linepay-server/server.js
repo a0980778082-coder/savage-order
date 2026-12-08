@@ -259,24 +259,14 @@ async function handleReceipt(url, res) {
   if (String(order.obj['LINE Pay交易編號'] || '').trim() !== transactionId || String(order.obj['付款狀態'] || '').trim() !== '已付款') {
     return json(res, 403, { ok:false, error:'Payment receipt unavailable' });
   }
-  const items = await findOrderItems(orderNo);
+  // The success screen needs only payment status, amount and delivery date.
+  // Transaction identifiers are not customer authentication credentials.
   return json(res, 200, {
     ok:true,
     orderNo,
     total:safeAmount(order.obj['總金額']),
     paymentStatus:'已付款',
-    order:{
-      paymentMethod:'LINE Pay',
-      deliveryDate:String(order.obj['送餐日期'] || ''),
-      mealPeriod:String(order.obj['餐期'] || ''),
-      mall:String(order.obj['百貨'] || ''),
-      building:String(order.obj['館別'] || ''),
-      floor:String(order.obj['樓層'] || ''),
-      counterName:String(order.obj['櫃位/品牌'] || ''),
-      contactName:String(order.obj['聯絡人姓名'] || ''),
-      contactPhone:String(order.obj['聯絡電話'] || ''),
-      items
-    }
+    order:{deliveryDate:String(order.obj['送餐日期'] || '')}
   });
 }
 
@@ -290,11 +280,20 @@ async function updateOrderFields(order, fields) {
   }
 }
 
+// Process-local serialization only. A shared atomic claim remains necessary
+// for deployments with multiple instances.
+const requestingOrders = new Set();
+async function withPaymentRequestLock(orderNo, res, action) {
+  if (requestingOrders.has(orderNo)) return json(res, 409, {ok:false,error:'付款處理中，請勿重複付款'});
+  requestingOrders.add(orderNo);
+  try { return await action(); } finally { requestingOrders.delete(orderNo); }
+}
 async function handleRequestPayment(req, res) {
   if (!PUBLIC_BASE_URL) return json(res, 503, { ok:false, error:'PUBLIC_BASE_URL is not configured' });
 
   const b = await readJson(req);
   const orderNo = safeOrderNo(b.orderNo);
+  return withPaymentRequestLock(orderNo, res, async () => {
   const order = await findOrder(orderNo);
 
   const paymentMethod = String(order.obj['付款方式'] || '').trim();
@@ -306,6 +305,10 @@ async function handleRequestPayment(req, res) {
     return json(res, 409, { ok:false, error:'此訂單已完成付款' });
   }
 
+  // Never overwrite an earlier transaction before reconciliation.
+  if (String(order.obj['LINE Pay交易編號'] || '').trim()) {
+    return json(res, 409, {ok:false,error:'已有付款紀錄，請先聯絡店家確認交易狀態'});
+  }
   const amount = safeAmount(order.obj['總金額']);
   const confirmUrl = PUBLIC_BASE_URL + '/linepay/confirm/' + encodeURIComponent(orderNo);
   const cancelUrl = PUBLIC_BASE_URL + '/linepay/cancel?orderNo=' + encodeURIComponent(orderNo);
@@ -344,6 +347,7 @@ async function handleRequestPayment(req, res) {
   });
 
   return json(res, 200, { ok:true, orderNo, transactionId, paymentUrl });
+  });
 }
 
 function paymentPending(res, orderNo) {
