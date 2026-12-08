@@ -34,33 +34,38 @@
     return data;
   }
 
-  function handleLinePayReturn(){
+  async function handleLinePayReturn(){
     const url=new URL(location.href);
     const status=url.searchParams.get('linepay');
-    const orderNo=url.searchParams.get('orderNo');
-    const code=url.searchParams.get('code');
+    const orderNo=url.searchParams.get('orderNo')||'';
+    const tx=url.searchParams.get('tx')||'';
     if(!status)return;
     let pending=null;
     try{pending=JSON.parse(sessionStorage.getItem('savage_linepay_pending')||'null')}catch(ignore){}
     sessionStorage.removeItem('savage_linepay_pending');
-    setTimeout(()=>{
-      if(status==='success'){
-        $('successOrderNo').textContent=orderNo||(pending&&pending.orderNo)||'';
-        $('successDeliveryDate').textContent=pending&&pending.deliveryDate?displayDeliveryDate(pending.deliveryDate):'請依訂單資料';
-        $('successTotal').textContent=Number(pending&&pending.total||0).toLocaleString('zh-TW');
-        $('rewardProgress').hidden=true;$('editOrderBtn').hidden=true;
-        $('successDialog').querySelector('h2').textContent='LINE Pay 付款成功';
-        $('successDialog').showModal();
-      }else{
-        const label=status==='cancel'?'付款已取消':'付款未完成';
-        $('orderFailMessage').textContent=label+(orderNo?'（訂單 '+orderNo+'）':'')+'。本筆目前不會列為已付款，請聯絡店家協助確認'+(code?'（錯誤碼 '+code+'）':'')+'。';
-        $('orderResultDialog').showModal();
-      }
-    },400);
-    url.searchParams.delete('linepay');
-    url.searchParams.delete('orderNo');
-    url.searchParams.delete('code');
+    for(const key of ['linepay','orderNo','code','tx'])url.searchParams.delete(key);
     history.replaceState({},'',url.pathname+(url.searchParams.toString()?'?'+url.searchParams.toString():'')+url.hash);
+    const showPending=()=>{
+      $('orderResultDialog').querySelector('h2').textContent='付款結果待確認';
+      $('orderFailMessage').textContent=(orderNo?'訂單 '+orderNo+'：':'')+'目前無法確認付款結果。請查閱 LINE Pay 交易紀錄或聯絡店家，勿重複付款或送單。';
+      $('orderResultDialog').showModal();
+    };
+    // A browser redirect is not proof of payment. Use the server receipt.
+    if(status!=='success' || !cfg.LINEPAY_API_URL || !orderNo || !/^\d{1,30}$/.test(tx) || (pending?.orderNo && pending.orderNo!==orderNo)){
+      showPending();return;
+    }
+    try{
+      const query=new URLSearchParams({orderNo,transactionId:tx});
+      const response=await fetch(cfg.LINEPAY_API_URL.replace(/\/$/,'')+'/linepay/order?'+query.toString(),{cache:'no-store'});
+      const receipt=await response.json();
+      if(!response.ok || receipt.ok!==true || receipt.orderNo!==orderNo || receipt.paymentStatus!=='已付款' || !Number.isFinite(Number(receipt.total)) || Number(receipt.total)<=0){showPending();return}
+      $('successOrderNo').textContent=receipt.orderNo;
+      $('successDeliveryDate').textContent=receipt.order?.deliveryDate||'請依訂單資料';
+      $('successTotal').textContent=Number(receipt.total).toLocaleString('zh-TW');
+      $('rewardProgress').hidden=true;$('editOrderBtn').hidden=true;
+      $('successDialog').querySelector('h2').textContent='LINE Pay 付款成功';
+      $('successDialog').showModal();
+    }catch(ignore){showPending()}
   }
 
   async function init(){
