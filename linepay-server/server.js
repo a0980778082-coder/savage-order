@@ -459,14 +459,8 @@ async function handler(req, res) {
     }
     if (req.method === 'GET' && url.pathname === '/linepay/cancel') {
       const orderNo = safeOrderNo(url.searchParams.get('orderNo'));
-      try {
-        const order = await findOrder(orderNo);
-        if (String(order.obj['付款狀態'] || '').trim() !== '已付款') {
-          await updateOrderFields(order, { '付款狀態':'未付款' });
-        }
-      } catch (e) {
-        console.error('Cancel status update failed:', e.message);
-      }
+      // Do not mutate payment state from an untrusted cancellation redirect.
+      // Verified payment reconciliation remains authoritative.
       return redirect(res, STOREFRONT_URL + '?linepay=cancel&orderNo=' + encodeURIComponent(orderNo));
     }
 
