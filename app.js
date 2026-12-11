@@ -635,9 +635,10 @@
     });
     return rows;
   }
+  function extraSpiceSelected(){return $('addSpice')?.checked===true;}
   function buildOrderNote(){
     const utensils=$('utensils')?.value||'';
-    return [utensils?'餐具需求：'+utensils:'',$('note').value.trim()].filter(Boolean).join('\n');
+    return [utensils?'餐具需求：'+utensils:'',extraSpiceSelected()?'辣度：加辣':'',$('note').value.trim()].filter(Boolean).join('\n');
   }
   function buildPayload(){
     const selectedPayment=document.querySelector('input[name="paymentMethod"]:checked').value;
@@ -667,9 +668,9 @@
   function submitOrder(utensilsConfirmed=false){
     if(state.submitting||!validate())return;
     if(utensilsConfirmed!==true&&$('utensilsDialog')){$('utensilsDialog').showModal();return}
-    if(buildOrderNote().length>300){toast('餐具需求與訂單備註合計請勿超過300字');$('note').focus();return}
+    if(buildOrderNote().length>300){toast('餐具、辣度與訂單備註合計請勿超過300字');$('note').focus();return}
     const meal=document.querySelector('input[name="mealPeriod"]:checked').value;
-    const confirmText=`請確認送餐資訊：\n\n送餐日期：${displayDeliveryDate(els.deliveryDate.value)}\n餐期：${meal}\n地點：${els.mall.value}｜${els.building.value}｜${els.floor.value}\n櫃位：${$('counterName').value.trim()}\n餐具：${$('utensils')?.value||'未選擇'}\n\n確認後送出訂單？`;
+    const confirmText=`請確認送餐資訊：\n\n送餐日期：${displayDeliveryDate(els.deliveryDate.value)}\n餐期：${meal}\n地點：${els.mall.value}｜${els.building.value}｜${els.floor.value}\n櫃位：${$('counterName').value.trim()}\n餐具：${$('utensils')?.value||'未選擇'}\n辣度：${extraSpiceSelected()?'加辣':'不另外加辣'}\n\n確認後送出訂單？`;
     if(!window.confirm(confirmText))return;
     if(!validate())return;
     if(!state.requestId)state.requestId=makeRequestId();
@@ -838,6 +839,8 @@
   function reorderFromHistory(index){
     const order=state.historyOrders[index];if(!order)return;
     document.querySelectorAll('input[name="mealPeriod"]').forEach(r=>r.checked=false);
+    const defaultSpice=document.querySelector('input[name="extraSpice"][value="default"]');
+    if(defaultSpice)defaultSpice.checked=true;
     state.cart.clear();
     els.menuRoot.querySelectorAll('[data-qty]').forEach(el=>el.textContent='0');
     els.menuRoot.querySelectorAll('[data-options]').forEach(el=>{el.innerHTML='';el.hidden=true});
