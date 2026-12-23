@@ -64,20 +64,29 @@
     localStorage.removeItem('savage_linepay_pending');
     url.searchParams.delete('linepay');url.searchParams.delete('orderNo');url.searchParams.delete('code');url.searchParams.delete('tx');
     history.replaceState({},'',url.pathname+(url.searchParams.toString()?'?'+url.searchParams.toString():'')+url.hash);
+    const showPaymentPending=()=>{
+      // A browser redirect is not proof of payment. Without a verified
+      // server receipt the order is never presented as paid; the customer
+      // can re-check via LINE Pay records or the order-history lookup.
+      $('orderResultDialog').querySelector('h2').textContent='付款結果待確認';
+      $('orderFailMessage').textContent=(orderNo?'訂單 '+orderNo+'：':'')+'目前無法確認付款結果。請查閱 LINE Pay 交易紀錄，或用「歷史訂單查詢」確認訂單狀態，也可以聯絡店家協助；請勿重複付款或重複送單。';
+      if(typeof $('orderResultDialog').showModal==='function')$('orderResultDialog').showModal();else alert($('orderFailMessage').textContent);
+    };
     setTimeout(async()=>{
       if(status==='success'){
-        if(!pending&&transactionId){
-          try{
-            const receipt=await fetchLinePayReceipt(orderNo,transactionId);
-            if(receipt)pending={orderNo:receipt.orderNo,total:receipt.total,order:receipt.order};
-          }catch(ignore){}
+        let receipt=null;
+        if(orderNo&&/^\d{1,30}$/.test(transactionId)&&!(pending&&pending.orderNo&&pending.orderNo!==orderNo)){
+          try{receipt=await fetchLinePayReceipt(orderNo,transactionId);}catch(ignore){}
         }
-        const order=pending&&pending.order||{};
-        renderOrderSuccess({orderNo:orderNo||(pending&&pending.orderNo)||'',total:pending&&pending.total||0,paymentStatus:'已付款'},order);
+        const verified=!!receipt&&receipt.orderNo===orderNo&&receipt.paymentStatus==='已付款'&&Number.isFinite(Number(receipt.total))&&Number(receipt.total)>0;
+        if(!verified){showPaymentPending();return;}
+        const order=receipt.order||(pending&&pending.order)||{};
+        renderOrderSuccess({orderNo:receipt.orderNo,total:receipt.total,paymentStatus:'已付款'},order);
         $('successPaymentStatus').textContent='已付款';
         $('successPaymentNote').textContent='LINE Pay 付款已完成。';
         $('editOrderBtn').hidden=true;showOrderSuccessView();
       }else{
+        $('orderResultDialog').querySelector('h2').textContent='訂單送出失敗';
         const label=status==='cancel'?'LINE Pay 付款已取消':'LINE Pay 付款未完成';
         $('orderFailMessage').textContent=label+(orderNo?'（訂單 '+orderNo+'）':'')+'，本筆目前不會列為已付款'+(code?'（錯誤碼 '+code+'）':'')+'。';
         if(typeof $('orderResultDialog').showModal==='function')$('orderResultDialog').showModal();else alert($('orderFailMessage').textContent);
@@ -687,7 +696,24 @@
       }
     },30000);
   }
+  // Accept only Apps Script HTTPS responses from the intended iframe (or its
+  // nested sandbox), never unrelated windows with a matching message payload.
+  function trustedApiMessage(event, frame) {
+    if (!frame || !event.source) return false;
+    if (!/^https:\/\/(?:script\.google\.com|script\.googleusercontent\.com|[a-z0-9-]+-script\.googleusercontent\.com)$/.test(event.origin)) return false;
+    try {
+      let source=event.source;
+      for(let depth=0;depth<8&&source;depth++){
+        if(source===frame.contentWindow)return true;
+        const parent=source.parent;
+        if(!parent||parent===source)break;
+        source=parent;
+      }
+    } catch (_) {}
+    return false;
+  }
   async function handleSubmitResponse(event){
+    if(!trustedApiMessage(event,$('submitFrame')))return;
     if(!event.data||event.data.source!=='savage-order-api')return;
     const d=event.data;
     if(d.action==='customerChangeMeal'){finishMealChange(d);return;}
