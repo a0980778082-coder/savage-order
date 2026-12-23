@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('http');
+const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT || 8080);
 const CHANNEL_ID = process.env.LINEPAY_CHANNEL_ID || '';
@@ -288,6 +289,86 @@ async function withPaymentRequestLock(orderNo, res, action) {
   requestingOrders.add(orderNo);
   try { return await action(); } finally { requestingOrders.delete(orderNo); }
 }
+
+// Cross-instance claim, layered on top of the process-local lock above.
+// Google Sheets is the only store shared by every Cloud Run instance, so the
+// transaction-id cell doubles as the claim slot for a payment request:
+//   ''                    -> no transaction and no claim
+//   'CLAIM:<nonce>:<ms>'  -> one instance is creating a transaction right now
+//   '<digits>'            -> a real LINE Pay transaction id
+// Sheets offers no compare-and-swap, so the claim is write-then-verify: write
+// our nonce, wait briefly, re-read; only the instance whose nonce survived may
+// call LINE Pay. Honest limits: in a pathological write interleave two
+// instances can both verify their own nonce and both create LINE Pay
+// *reservations*. That still cannot double-charge, because capture happens
+// only through /linepay/confirm, which honours the single transaction id
+// stored in the sheet; the losing reservation is never confirmed and expires
+// at LINE Pay uncaptured. A claim older than CLAIM_TTL_MS is treated as
+// abandoned (its instance died mid-request) and may be taken over.
+// A fully strict guarantee would need a store with atomic conditional writes
+// (e.g. Firestore runTransaction or a database unique constraint); that is a
+// deployment decision, not something to bolt on here.
+const CLAIM_PREFIX = 'CLAIM:';
+const CLAIM_TTL_MS = 120000;
+const CLAIM_SETTLE_MS = 900;
+
+function parseTxCell(order) {
+  const raw = String(order.obj['LINE Pay交易編號'] || '').trim();
+  if (!raw) return { kind:'empty' };
+  if (/^\d{1,30}$/.test(raw)) return { kind:'transaction', transactionId:raw };
+  if (raw.startsWith(CLAIM_PREFIX)) {
+    const parts = raw.split(':');
+    const issuedAt = Number(parts[parts.length - 1]);
+    return { kind:'claim', issuedAt:Number.isFinite(issuedAt) ? issuedAt : 0 };
+  }
+  return { kind:'other', raw };
+}
+
+function newClaimValue() {
+  return CLAIM_PREFIX + crypto.randomUUID() + ':' + Date.now();
+}
+
+async function clearClaimIfOurs(orderNo, claimValue) {
+  try {
+    const fresh = await findOrder(orderNo);
+    if (String(fresh.obj['LINE Pay交易編號'] || '').trim() === claimValue) {
+      await updateOrderFields(fresh, { 'LINE Pay交易編號':'' });
+    }
+  } catch (e) {
+    console.error('Payment claim cleanup failed:', e.message);
+  }
+}
+
+// TransactionId-keyed reconciliation: LINE Pay is the source of truth for the
+// stored transaction id. Returns true only when LINE Pay shows that exact
+// transaction as a completed payment for this order and amount, in which case
+// the sheet is healed to 已付款 (e.g. a confirm write-back was lost).
+async function reconcileExistingTransaction(order, transactionId) {
+  try {
+    const orderNo = safeOrderNo(order.obj['訂單編號']);
+    const amount = safeAmount(order.obj['總金額']);
+    const lookup = await lineGet('/v2/payments?transactionId=' + encodeURIComponent(transactionId));
+    const payments = lookup && lookup.info;
+    const matched = Array.isArray(payments) && payments.find(payment =>
+      String(payment.transactionId || '') === transactionId &&
+      String(payment.orderId || '') === orderNo &&
+      payment.transactionType === 'PAYMENT' && payment.currency === 'TWD' &&
+      Array.isArray(payment.payInfo) &&
+      payment.payInfo.reduce((sum, item) => sum + Number(item.amount || 0), 0) === amount
+    );
+    if (lookup.returnCode === '0000' && matched) {
+      const paidAt = new Date().toLocaleString('zh-TW', { timeZone:'Asia/Taipei', hour12:false });
+      await updateOrderFields(order, {
+        '付款狀態':'已付款',
+        'LINE Pay付款時間':paidAt
+      });
+      return true;
+    }
+  } catch (e) {
+    console.error('Existing transaction reconciliation failed:', e.message);
+  }
+  return false;
+}
 async function handleRequestPayment(req, res) {
   if (!PUBLIC_BASE_URL) return json(res, 503, { ok:false, error:'PUBLIC_BASE_URL is not configured' });
 
@@ -305,27 +386,59 @@ async function handleRequestPayment(req, res) {
     return json(res, 409, { ok:false, error:'此訂單已完成付款' });
   }
 
-  // Never overwrite an earlier transaction before reconciliation.
-  if (String(order.obj['LINE Pay交易編號'] || '').trim()) {
+  // State checks run in a fixed order against the fresh sheet read above:
+  // payment method -> already paid -> stored transaction -> live claim ->
+  // claim the slot -> only then call LINE Pay.
+  const cell = parseTxCell(order);
+  if (cell.kind === 'transaction') {
+    // Never overwrite an earlier transaction before reconciliation. If LINE
+    // Pay shows the stored transaction as paid, heal the sheet and report
+    // completion; otherwise keep the manual-confirmation guard.
+    if (await reconcileExistingTransaction(order, cell.transactionId)) {
+      return json(res, 409, { ok:false, error:'此訂單已完成付款' });
+    }
     return json(res, 409, {ok:false,error:'已有付款紀錄，請先聯絡店家確認交易狀態'});
   }
+  if (cell.kind === 'claim' && Date.now() - cell.issuedAt < CLAIM_TTL_MS) {
+    return json(res, 409, {ok:false,error:'付款處理中，請勿重複付款'});
+  }
+  if (cell.kind === 'other') {
+    return json(res, 409, {ok:false,error:'已有付款紀錄，請先聯絡店家確認交易狀態'});
+  }
+  // 'empty', or a stale claim whose owner is gone: claim the slot in the
+  // shared sheet and verify ownership before calling LINE Pay.
   const amount = safeAmount(order.obj['總金額']);
+  const claim = newClaimValue();
+  await updateOrderFields(order, { 'LINE Pay交易編號':claim });
+  await new Promise(resolve => setTimeout(resolve, CLAIM_SETTLE_MS));
+  const claimed = await findOrder(orderNo);
+  if (String(claimed.obj['LINE Pay交易編號'] || '').trim() !== claim) {
+    return json(res, 409, {ok:false,error:'付款處理中，請勿重複付款'});
+  }
+
   const confirmUrl = PUBLIC_BASE_URL + '/linepay/confirm/' + encodeURIComponent(orderNo);
   const cancelUrl = PUBLIC_BASE_URL + '/linepay/cancel?orderNo=' + encodeURIComponent(orderNo);
 
-  const result = await linePost('/v2/payments/request', {
-    productName: '小野人餐盒 ' + orderNo,
-    amount,
-    currency: 'TWD',
-    orderId: orderNo,
-    confirmUrl,
-    cancelUrl,
-    capture: true,
-    confirmUrlType: 'CLIENT'
-  });
+  let result;
+  try {
+    result = await linePost('/v2/payments/request', {
+      productName: '小野人餐盒 ' + orderNo,
+      amount,
+      currency: 'TWD',
+      orderId: orderNo,
+      confirmUrl,
+      cancelUrl,
+      capture: true,
+      confirmUrlType: 'CLIENT'
+    });
+  } catch (e) {
+    await clearClaimIfOurs(orderNo, claim);
+    throw e;
+  }
 
   if (result.returnCode !== '0000') {
     await updateOrderFields(order, { '付款狀態':'未付款' });
+    await clearClaimIfOurs(orderNo, claim);
     return json(res, 502, {
       ok:false,
       returnCode:result.returnCode,
@@ -337,6 +450,7 @@ async function handleRequestPayment(req, res) {
   const paymentUrl = result.info && result.info.paymentUrl && result.info.paymentUrl.web;
   if (!transactionId || !paymentUrl) {
     await updateOrderFields(order, { '付款狀態':'未付款' });
+    await clearClaimIfOurs(orderNo, claim);
     return json(res, 502, { ok:false, error:'LINE Pay 未回傳付款網址' });
   }
 
@@ -345,6 +459,15 @@ async function handleRequestPayment(req, res) {
     '付款狀態':'未付款',
     'LINE Pay交易編號':transactionId
   });
+
+  // If another writer replaced the stored id, withhold the payment URL: the
+  // reservation just created can never be confirmed through this server and
+  // expires at LINE Pay uncaptured.
+  const stored = await findOrder(orderNo);
+  if (String(stored.obj['LINE Pay交易編號'] || '').trim() !== transactionId) {
+    console.error('Payment request ownership lost after creation:', orderNo);
+    return json(res, 409, {ok:false,error:'付款處理中，請勿重複付款'});
+  }
 
   return json(res, 200, { ok:true, orderNo, transactionId, paymentUrl });
   });
