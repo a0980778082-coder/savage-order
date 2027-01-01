@@ -10,6 +10,7 @@
   let ordersLoadId = 0;
   let selectedPeriod = '';
   let inventoryRows = [];
+  let wishRows = [];
   let selectedDeliveryDate = '';
   let focusMode = localStorage.getItem('savage_focus_mode_v2') === 'true';
   let focusIndex = 0;
@@ -473,6 +474,7 @@
       <div class="invoice">發票：${esc(o['發票方式'])}${o['發票載具']?`<br>載具：<b>${esc(o['發票載具'])}</b>`:''}</div>
       ${o['付款方式']==='LINE Pay'?`<div class="linepay-auto ${o['付款狀態']==='已付款'?'paid':'waiting'}"><div><span>LINE Pay 自動付款</span><strong>${o['付款狀態']==='已付款'?'✓ 已付款':'⚠ 尚未完成付款'}</strong></div><div class="linepay-meta">${o['LINE Pay交易編號']?`交易：${esc(String(o['LINE Pay交易編號']).slice(-8))}`:''}${o['LINE Pay付款時間']?`<br>時間：${esc(o['LINE Pay付款時間'])}`:''}</div></div>`:''}
       <div class="items">${items || '<div class="item">尚無餐點明細</div>'}</div>
+      ${String(o['配菜許願']||'').trim()?`<div class="wish-line">🌟 許願：${esc(o['配菜許願'])}</div>`:''}
       <div class="note">⚠ 備註：${esc(o['訂單備註']||'無')}</div>
       <div class="actions"><select data-status="${esc(o['訂單編號'])}" ${cancelled?'disabled':''}>${['新訂單','製作中','已完成','已送達','客人取消','店家取消'].map(s=>`<option ${s===o['訂單狀態']?'selected':''}>${s}</option>`).join('')}</select><button class="key-btn ${done?'cancel':''}" data-key="${esc(o['訂單編號'])}" data-value="${done?'false':'true'}" ${cancelled?'disabled':''}>${done?'取消已 Key':'✓ 完成 Key 單'}</button>${cancelled?'':`<button class="cancel-order-btn" data-cancel-order="${esc(o['訂單編號'])}">取消訂單</button>`}</div>
     </article>`;
@@ -624,6 +626,43 @@
   }
   async function inventoryChange(name,changes){setBlocking(true);try{await apiPost('inventoryUpdate',{token,itemName:name,changes});const r=await apiPost('inventoryList',{token});inventoryRows=r.rows||[];renderInventory();showToast('商品已更新','success')}catch(e){showToast(e.message,'error')}finally{setBlocking(false)}}
 
+  async function openWishes(){
+    $('wishesDialog').showModal();
+    await loadWishes();
+  }
+  async function loadWishes(){
+    $('wishList').innerHTML='<div class="empty">讀取許願中…</div>';
+    try{
+      const r=await apiPost('getWishes',{token,filters:{status:$('wishStatusFilter').value}});
+      wishRows=r.rows||[];
+      renderWishes();
+    }catch(e){$('wishList').innerHTML='<div class="empty">讀取失敗：'+esc(e.message)+'</div>';}
+  }
+  function renderWishes(){
+    $('wishList').innerHTML=wishRows.map((w,i)=>`<article class="wish-card" data-wish="${i}">
+      <div class="inventory-title"><span>${esc(w.submittedAt)}</span><span class="wish-status">${esc(w.status)}</span></div>
+      <div class="wish-dish">🌟 ${esc(w.wish)}</div>
+      <div class="inventory-meta">${esc([w.mall,w.building,w.floor].filter(Boolean).join('｜'))}｜${esc(w.counter)}<br>${esc(w.contactName)}｜${esc(w.phone)}<br>訂單：${esc(w.orderNo)}</div>
+      <div class="wish-controls">
+        <select data-wish-status>${['待評估','已採納','不採納','已處理'].map(s=>`<option ${s===w.status?'selected':''}>${s}</option>`).join('')}</select>
+        <input data-wish-note type="text" maxlength="200" placeholder="店家備註（選填）" value="${esc(w.note)}">
+        <button class="primary" data-wish-save type="button">儲存</button>
+      </div>
+    </article>`).join('')||'<div class="empty">目前沒有符合條件的許願</div>';
+  }
+  async function saveWish(card){
+    const w=wishRows[Number(card.dataset.wish)];if(!w)return;
+    const status=card.querySelector('[data-wish-status]').value;
+    const note=card.querySelector('[data-wish-note]').value.trim();
+    setBlocking(true);
+    try{
+      await apiPost('updateWishStatus',{token,orderNo:w.orderNo,submittedAt:w.submittedAt,status,note});
+      showToast('許願已更新','success');
+      await loadWishes();
+    }catch(e){showToast(e.message,'error')}
+    finally{setBlocking(false)}
+  }
+
   $('loginBtn').addEventListener('click', login);
   $('loginResultBtn').addEventListener('click', () => $('loginResultDialog').close());
   $('password').addEventListener('keydown', e => { if(e.key === 'Enter') login(); });
@@ -638,6 +677,7 @@
   $('saveBusinessBtn').addEventListener('click',saveBusiness);
   ['businessStatus','noticeStartDate','noticeEndDate','noticeTitle','noticeMessage','noticeEnabled','noticePopup','noticeMarquee'].forEach(id=>$(id).addEventListener(id.startsWith('notice')&&['noticeTitle','noticeMessage'].includes(id)?'input':'change',renderBusinessPreview));
   $('inventoryBtn').addEventListener('click',openInventory);$('closeInventoryBtn').addEventListener('click',()=>$('inventoryDialog').close());$('inventorySearch').addEventListener('input',renderInventory);$('restockAllBtn').addEventListener('click',async()=>{if(!confirm('確定要把所有限量品補回預設庫存？'))return;setBlocking(true);try{await apiPost('inventoryRestockAll',{token});const r=await apiPost('inventoryList',{token});inventoryRows=r.rows||[];renderInventory();showToast('已完成一鍵補貨','success')}catch(e){showToast(e.message,'error')}finally{setBlocking(false)}});$('inventoryList').addEventListener('click',e=>{const card=e.target.closest('[data-inventory]');if(!card)return;const name=card.dataset.inventory,item=inventoryRows.find(x=>x.name===name);if(!item)return;if(e.target.closest('[data-toggle-enabled]'))inventoryChange(name,{enabled:!item.enabled});else if(e.target.closest('[data-toggle-sold]'))inventoryChange(name,{soldOut:!item.soldOut});else if(e.target.closest('[data-stock-delta]'))inventoryChange(name,{stock:Math.max(0,item.stock+Number(e.target.closest('[data-stock-delta]').dataset.stockDelta))});else if(e.target.closest('[data-stock-set]'))inventoryChange(name,{stock:Number(e.target.closest('[data-stock-set]').dataset.stockSet)});});
+  $('wishesBtn').addEventListener('click',openWishes);$('closeWishesBtn').addEventListener('click',()=>$('wishesDialog').close());$('wishStatusFilter').addEventListener('change',loadWishes);$('refreshWishesBtn').addEventListener('click',loadWishes);$('wishList').addEventListener('click',e=>{const btn=e.target.closest('[data-wish-save]');if(!btn)return;const card=btn.closest('[data-wish]');if(card)saveWish(card);});
   $('searchInput').addEventListener('input', render);
   $('modeFilter').addEventListener('change', render);
   $('mallChips').addEventListener('click', e => { const b=e.target.closest('[data-mall]'); if(!b)return; selectedMall=b.dataset.mall; renderMallChips(); render(); });

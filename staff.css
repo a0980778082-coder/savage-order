@@ -468,3 +468,13 @@ body.focus-mode .focus-nav{
 .mall-ordering-card [data-saved]{color:#285d4b}.mall-ordering-error{color:#ae2525}.mall-ordering-note{font-size:13px;color:#51666c;line-height:1.7}
 .mall-ordering-card button{padding:10px 16px;min-height:44px;border:0;border-radius:10px;cursor:pointer}.mall-ordering-card button:disabled{opacity:.55;cursor:wait}
 @media(max-width:480px){.mall-ordering-dialog{padding:16px}.mall-ordering-head{flex-wrap:wrap}.mall-ordering-card footer{align-items:start;flex-direction:column}}
+
+.wish-line{margin-top:12px;background:#eef7ee;border:2px solid #bfe0c3;border-radius:14px;padding:12px;font-weight:850;color:#2d6f51;font-size:17px;line-height:1.5}
+.wishes-dialog select{min-height:48px;border:1px solid var(--line);border-radius:12px;padding:10px;font-size:16px;background:#fff;width:100%}
+.wish-card{border:1px solid var(--line);border-radius:16px;padding:12px}
+.wish-card.handled{background:#f4f8f5}
+.wish-dish{font-size:19px;font-weight:950;margin-top:5px}
+.wish-status{font-weight:950;color:var(--brand)}
+.wish-controls{display:grid;grid-template-columns:1fr;gap:7px;margin-top:10px}
+.wish-controls select,.wish-controls input{min-height:46px;border:1px solid var(--line);border-radius:11px;padding:9px 11px;font-size:16px;background:#fff;width:100%}
+.wish-controls button{min-height:46px;border-radius:11px;font-weight:900;font-size:16px}

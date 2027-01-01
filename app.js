@@ -247,7 +247,8 @@
   }
 
   function renderMenu(){
-    const groups=[...new Map(state.menu.sort((a,b)=>Number(a['分類排序'])-Number(b['分類排序'])||Number(a['品項排序'])-Number(b['品項排序'])).map(x=>[x['分類'],[]])).entries()];
+    // 「餐盒加購優惠」不再是獨立品項區，改為每份餐盒逐份設定裡的加購來源。
+    const groups=[...new Map(state.menu.sort((a,b)=>Number(a['分類排序'])-Number(b['分類排序'])||Number(a['品項排序'])-Number(b['品項排序'])).map(x=>[x['分類'],[]])).entries()].filter(([name])=>name!=='餐盒加購優惠');
     state.menu.forEach(item=>{const g=groups.find(x=>x[0]===item['分類']);if(g)g[1].push(item)});
 
     els.categorySelect.innerHTML='<option value="">請選擇餐點分類</option>'+groups.map(([name])=>`<option value="${escAttr(name)}">${categoryEmoji(name)} ${esc(name)}</option>`).join('');
@@ -260,7 +261,6 @@
     els.menuRoot.querySelectorAll('[data-action]').forEach(btn=>btn.addEventListener('click',onQtyClick));
     els.menuRoot.addEventListener('change',onUnitCustomChange);
     els.menuRoot.addEventListener('click',onUnitActionClick);
-    updateAddonAvailability();
   }
 
   function toggleCategory(btn, forceOpen){
@@ -283,24 +283,83 @@
     const soldOut=String(item['今日售完']).toLowerCase()==='true'||(limited&&Number(item['每日庫存']||0)<=0),stock=Number(item['每日庫存']||0),showStock=String(item['顯示庫存']).toLowerCase()==='true'||(item['顯示庫存']===undefined&&limited);
     return `<article class="menu-item ${soldOut?'sold-out':''}" data-item="${escAttr(key)}"><div class="item-main"><div><div class="item-name">${esc(key)}${soldOut?'<span class="sold-out-badge">今日售完</span>':''}</div><div class="item-price">$${Number(item['價格'])}</div>${limited&&showStock&&!soldOut?`<div class="stock-note">今日剩餘：${stock} 份</div>`:''}</div><div class="qty-control"><button type="button" data-action="minus" data-name="${escAttr(key)}" ${soldOut?'disabled':''}>−</button><span class="qty-value" data-qty="${escAttr(key)}">0</span><button type="button" data-action="plus" data-name="${escAttr(key)}" ${soldOut?'disabled':''}>＋</button></div></div>${rice?`<div class="custom-options portion-options" data-options="${escAttr(key)}" hidden></div>`:''}</article>`;
   }
+  // 逐份加購來源：直接讀菜單「餐盒加購優惠」分類，品項與價格以菜單為準，不寫死。
+  function addonCatalog(){
+    return state.menu.filter(item=>String(item['分類']||'')==='餐盒加購優惠');
+  }
+  function shellPastaAddon(){
+    return addonCatalog().find(item=>String(item['品項']||'').includes('貝殼麵'))||null;
+  }
+  function drinkAddons(){
+    return addonCatalog().filter(item=>!String(item['品項']||'').includes('貝殼麵'));
+  }
+  function drinkDisplayName(fullName){
+    // 「加購 A.冷泡青茶」→「冷泡青茶」
+    return String(fullName||'').replace(/^加購\s*/,'').replace(/^[A-Za-z][.、．]\s*/,'');
+  }
+  function portionAddonPrice(portion){
+    let extra=0;
+    if(portion.drink){
+      const drink=drinkAddons().find(item=>item['品項']===portion.drink);
+      if(drink)extra+=Number(drink['價格']||0);
+    }
+    if(portion.shellPasta){
+      const shell=shellPastaAddon();
+      if(shell)extra+=Number(shell['價格']||0);
+    }
+    return extra;
+  }
+  function portionFromRiceOption(riceOption){
+    // 歷史訂單「再訂一次」用：把飯量/客製文字還原成逐份設定；舊訂單只有飯種/飯量也能相容。
+    const portion={rice:'紫米飯',amount:'正常飯',spice:false,drink:'',shellPasta:false};
+    const segments=String(riceOption||'').split('／').map(x=>x.trim()).filter(Boolean);
+    if(segments[0]==='義大利貝殼麵'){portion.shellPasta=true;segments.shift();}
+    else{
+      if(segments[0])portion.rice=segments.shift();
+      if(segments[0]&&['正常飯','半飯','無飯'].includes(segments[0]))portion.amount=segments.shift();
+    }
+    segments.forEach(seg=>{
+      if(seg==='加辣（小魚干辣椒）')portion.spice=true;
+      else if(seg.indexOf('加購：')===0){
+        const found=drinkAddons().find(item=>drinkDisplayName(item['品項'])===seg.slice('加購：'.length).trim());
+        if(found)portion.drink=found['品項'];
+      }
+    });
+    return portion;
+  }
   function ensurePortions(entry){
     if(!Array.isArray(entry.portions))entry.portions=[];
-    while(entry.portions.length<entry.qty)entry.portions.push({rice:'紫米飯',amount:'正常飯'});
+    while(entry.portions.length<entry.qty)entry.portions.push({rice:'紫米飯',amount:'正常飯',spice:false,drink:'',shellPasta:false});
     if(entry.portions.length>entry.qty)entry.portions.length=entry.qty;
+    entry.portions.forEach(portion=>{portion.spice=!!portion.spice;portion.drink=portion.drink||'';portion.shellPasta=!!portion.shellPasta;});
     return entry;
   }
-  function riceSelect(value,name,index){
-    return `<select data-portion-custom="rice" data-name="${escAttr(name)}" data-index="${index}">
+  function riceSelect(value,name,index,disabled){
+    return `<select data-portion-custom="rice" data-name="${escAttr(name)}" data-index="${index}" ${disabled?'disabled':''}>
       <option value="紫米飯" ${value==='紫米飯'?'selected':''}>紫米飯</option>
       <option value="紅藜麥白飯" ${value==='紅藜麥白飯'?'selected':''}>紅藜麥白飯</option>
     </select>`;
   }
-  function amountSelect(value,name,index){
-    return `<select data-portion-custom="amount" data-name="${escAttr(name)}" data-index="${index}">
+  function amountSelect(value,name,index,disabled){
+    return `<select data-portion-custom="amount" data-name="${escAttr(name)}" data-index="${index}" ${disabled?'disabled':''}>
       <option value="正常飯" ${value==='正常飯'?'selected':''}>正常飯</option>
       <option value="半飯" ${value==='半飯'?'selected':''}>半飯</option>
       <option value="無飯" ${value==='無飯'?'selected':''}>無飯</option>
     </select>`;
+  }
+  function spiceSelect(value,name,index){
+    return `<select data-portion-custom="spice" data-name="${escAttr(name)}" data-index="${index}">
+      <option value="false" ${!value?'selected':''}>不加辣</option>
+      <option value="true" ${value?'selected':''}>加辣（小魚干辣椒）</option>
+    </select>`;
+  }
+  function drinkSelect(value,name,index){
+    const drinks=drinkAddons();
+    if(!drinks.length)return '';
+    return `<label><span>加購飲料</span><select data-portion-custom="drink" data-name="${escAttr(name)}" data-index="${index}">
+      <option value="" ${!value?'selected':''}>不加購</option>
+      ${drinks.map(item=>`<option value="${escAttr(item['品項'])}" ${value===item['品項']?'selected':''}>${esc(drinkDisplayName(item['品項']))} +$${Number(item['價格']||0)}</option>`).join('')}
+    </select></label>`;
   }
   function renderPortionOptions(name){
     const entry=state.cart.get(name),box=document.querySelector(`[data-options="${cssEsc(name)}"]`);
@@ -308,14 +367,18 @@
     ensurePortions(entry);
     box.hidden=entry.qty===0;
     if(entry.qty===0){box.innerHTML='';return}
+    const shell=shellPastaAddon();
     box.innerHTML=`<div class="portion-options-head">
-      <div><strong>每份飯量設定</strong><small>${entry.qty>1?'每一份都可以選不同飯量':'請選擇這份餐盒的飯種與飯量'}</small></div>
+      <div><strong>每份餐盒設定</strong><small>${entry.qty>1?'每一份都可以選不同飯種、飯量、辣度與加購':'請選擇這份餐盒的飯種、飯量、辣度與加購'}</small></div>
       ${entry.qty>1?`<button type="button" class="apply-all-rice" data-portion-action="apply-all" data-name="${escAttr(name)}">全部套用第1份</button>`:''}
     </div>
     <div class="portion-list">${entry.portions.map((portion,index)=>`<div class="portion-row">
       <div class="portion-number">第 ${index+1} 份</div>
-      <label><span>飯種</span>${riceSelect(portion.rice,name,index)}</label>
-      <label><span>飯量</span>${amountSelect(portion.amount,name,index)}</label>
+      <label><span>飯種</span>${riceSelect(portion.rice,name,index,portion.shellPasta)}</label>
+      <label><span>飯量</span>${amountSelect(portion.amount,name,index,portion.shellPasta)}</label>
+      <label><span>辣度</span>${spiceSelect(portion.spice,name,index)}</label>
+      ${drinkSelect(portion.drink,name,index)}
+      ${shell?`<label class="portion-shell"><input type="checkbox" data-portion-custom="shellPasta" data-name="${escAttr(name)}" data-index="${index}" ${portion.shellPasta?'checked':''}><span>換義大利貝殼麵 +$${Number(shell['價格']||0)}</span></label>`:''}
     </div>`).join('')}</div>`;
   }
   // Sweet potato promotions have their own allowance, including economic bentos.
@@ -368,59 +431,6 @@
   function cartQtyBy(test){
     return [...state.cart.values()].reduce((sum,entry)=>sum+(entry.qty>0&&test(entry.item)?Number(entry.qty):0),0);
   }
-  function addonRuleStatus(){
-    return {
-      regularQty:cartQtyBy(isRegularBento),
-      economicQty:cartQtyBy(isEconomicBento),
-      addonQty:cartQtyBy(isAddonItem)
-    };
-  }
-  function enforceAddonLimit(showToast=false){
-    enforceSweetPotatoLimit(showToast);
-    const status=addonRuleStatus();
-    let excess=Math.max(0,status.addonQty-status.regularQty);
-    if(excess>0){
-      const addonEntries=[...state.cart.entries()].filter(([,entry])=>entry.qty>0&&isAddonItem(entry.item)).reverse();
-      addonEntries.forEach(([name,entry])=>{
-        if(excess<=0)return;
-        const cut=Math.min(excess,entry.qty);
-        entry.qty-=cut;
-        excess-=cut;
-        state.cart.set(name,entry);
-        const qtyEl=document.querySelector(`[data-qty="${cssEsc(name)}"]`);
-        if(qtyEl)qtyEl.textContent=entry.qty;
-      });
-      if(showToast)toast(status.regularQty===0?'百元外送餐盒不提供「餐盒加購優惠」':'加購優惠數量已依一般餐盒份數自動調整');
-    }
-    updateAddonAvailability();
-  }
-  function updateAddonAvailability(){
-    const status=addonRuleStatus();
-    const canAddon=status.regularQty>0;
-    const remaining=Math.max(0,status.regularQty-status.addonQty);
-    const addonSection=[...els.menuRoot.querySelectorAll('.menu-category')].find(section=>section.dataset.category==='餐盒加購優惠'||String(section.dataset.category).includes('加購'));
-    if(addonSection){
-      addonSection.classList.toggle('addon-disabled',!canAddon);
-      let note=addonSection.querySelector('.addon-rule-note');
-      const itemsBox=addonSection.querySelector('.category-items');
-      if(!note&&itemsBox){
-        note=document.createElement('div');
-        note.className='addon-rule-note';
-        itemsBox.prepend(note);
-      }
-      if(note){
-        note.textContent=canAddon
-          ? `一般餐盒可加購 ${status.regularQty} 杯，目前已選 ${status.addonQty} 杯${remaining?`，還可加購 ${remaining} 杯`:''}`
-          : (status.economicQty>0?'百元外送餐盒不適用餐盒加購優惠':'請先選擇一般餐盒，才能使用餐盒加購優惠');
-      }
-      addonSection.querySelectorAll('[data-action="plus"]').forEach(btn=>{
-        const entry=state.cart.get(btn.dataset.name);
-        const ownQty=entry?Number(entry.qty):0;
-        btn.disabled=!canAddon||remaining<=0;
-        btn.title=!canAddon?'百元外送餐盒不適用此優惠':(remaining<=0?'已達可加購上限':'');
-      });
-    }
-  }
 
   function onQtyClick(e){
     const name=e.currentTarget.dataset.name,item=state.menu.find(x=>x['品項']===name);if(!item)return;
@@ -432,14 +442,6 @@
       if(status.bentoQty===0){toast('請先選擇餐盒（含百元餐盒），才能加購冰心地瓜');return}
       if(status.potatoQty>=status.bentoQty){toast('每份餐盒限加購一包冰心地瓜');return}
     }
-    if(action==='plus'&&isAddonItem(item)){
-      const status=addonRuleStatus();
-      if(status.regularQty<=0){
-        toast(status.economicQty>0?'百元外送餐盒不提供「餐盒加購優惠」':'請先選擇一般餐盒才能加購優惠飲料');
-        return;
-      }
-      if(status.addonQty>=status.regularQty){toast('餐盒加購優惠最多 '+status.regularQty+' 杯（依一般餐盒份數）');return}
-    }
     const entry=state.cart.get(name)||{item,qty:0,portions:[]};
     if(action==='plus'){
       if(limited&&entry.qty>=Number(item['每日庫存']||0)){toast(name+'目前只剩 '+Number(item['每日庫存']||0)+' 份');return}
@@ -449,7 +451,7 @@
     state.cart.set(name,entry);
     document.querySelector(`[data-qty="${cssEsc(name)}"]`).textContent=entry.qty;
     renderPortionOptions(name);
-    enforceAddonLimit(action==='minus'&&(isRegularBento(item)||isEconomicBento(item)));
+    enforceSweetPotatoLimit(action==='minus'&&(isRegularBento(item)||isEconomicBento(item)));
     updateSummary();
   }
   function onUnitCustomChange(e){
@@ -457,8 +459,14 @@
     const entry=state.cart.get(sel.dataset.name);if(!entry)return;
     ensurePortions(entry);
     const index=Number(sel.dataset.index);if(!entry.portions[index])return;
-    entry.portions[index][sel.dataset.portionCustom]=sel.value;
+    const field=sel.dataset.portionCustom;
+    if(field==='spice')entry.portions[index].spice=sel.value==='true';
+    else if(field==='shellPasta')entry.portions[index].shellPasta=sel.checked===true;
+    else entry.portions[index][field]=sel.value;
     state.cart.set(sel.dataset.name,entry);
+    // 換主食會停用/啟用該份的飯種與飯量，重繪該品項的逐份面板。
+    if(field==='shellPasta')renderPortionOptions(sel.dataset.name);
+    if(field==='drink'||field==='shellPasta')updateSummary();
   }
   function onUnitActionClick(e){
     const btn=e.target.closest('[data-portion-action="apply-all"]');if(!btn)return;
@@ -468,11 +476,25 @@
     entry.portions=entry.portions.map(()=>({...first}));
     state.cart.set(btn.dataset.name,entry);
     renderPortionOptions(btn.dataset.name);
-    toast('已套用第1份的飯量設定');
+    toast('已套用第1份的設定');
   }
   function updateSummary(){
-    const entries=[...state.cart.values()].filter(x=>x.qty>0);const qty=entries.reduce((s,x)=>s+x.qty,0);const total=entries.reduce((s,x)=>s+Number(x.item['價格'])*x.qty,0);
-    els.totalQty.textContent=qty;els.totalPrice.textContent=total.toLocaleString('zh-TW');els.submitBtn.dataset.cartEmpty=String(qty===0);updateAddonAvailability();updateSweetPotatoAvailability();applyOrderingAvailability();
+    const entries=[...state.cart.values()].filter(x=>x.qty>0);const qty=entries.reduce((s,x)=>s+x.qty,0);
+    const total=entries.reduce((s,entry)=>{
+      if(String(entry.item['飯量可選']).toLowerCase()==='false')return s+Number(entry.item['價格'])*entry.qty;
+      ensurePortions(entry);
+      return s+entry.portions.reduce((ps,portion)=>ps+Number(entry.item['價格'])+portionAddonPrice(portion),0);
+    },0);
+    els.totalQty.textContent=qty;els.totalPrice.textContent=total.toLocaleString('zh-TW');els.submitBtn.dataset.cartEmpty=String(qty===0);updateSweetPotatoAvailability();applyOrderingAvailability();
+  }
+  function spicyPortionCount(){
+    let count=0;
+    [...state.cart.values()].filter(x=>x.qty>0).forEach(entry=>{
+      if(String(entry.item['飯量可選']).toLowerCase()==='false')return;
+      ensurePortions(entry);
+      entry.portions.forEach(portion=>{if(portion.spice)count++;});
+    });
+    return count;
   }
 
 
@@ -618,9 +640,17 @@
     if(inv==='公司統編'&&!/^\d{8}$/.test(els.invoiceCarrier.value.trim())){toast('公司統編需為8碼數字');return false}
     const potatoStatus=sweetPotatoRuleStatus();
     if(potatoStatus.potatoQty>potatoStatus.bentoQty){toast('冰心地瓜需搭配餐盒，每份餐盒限加購一包');return false}
-    const addonStatus=addonRuleStatus();
-    if(addonStatus.addonQty>0&&addonStatus.regularQty===0){toast(addonStatus.economicQty>0?'百元外送餐盒不提供「餐盒加購優惠」':'加購優惠需搭配一般餐盒');return false}
-    if(addonStatus.addonQty>addonStatus.regularQty){toast('餐盒加購優惠數量不可超過一般餐盒份數');return false}
+    // 逐份加購結構檢查：加購只存在於一般餐盒的逐份設定（百元餐盒/湯品/單點沒有逐份面板），
+    // 每份最多一杯飲料由下拉結構保證；這裡只確認所選加購仍在目前菜單內。
+    for(const entry of state.cart.values()){
+      if(entry.qty<=0)continue;
+      if(String(entry.item['飯量可選']).toLowerCase()==='false')continue;
+      ensurePortions(entry);
+      for(const portion of entry.portions){
+        if(portion.drink&&!drinkAddons().some(item=>item['品項']===portion.drink)){toast('加購飲料選項已變更，請重新選擇');return false}
+        if(portion.shellPasta&&!shellPastaAddon()){toast('換主食選項已變更，請重新選擇');return false}
+      }
+    }
     return true;
   }
   function buildOrderItems(){
@@ -628,15 +658,24 @@
     [...state.cart.values()].filter(x=>x.qty>0).forEach(entry=>{
       const riceEnabled=String(entry.item['飯量可選']).toLowerCase()!=='false';
       if(!riceEnabled){
-        rows.push({category:entry.item['分類'],name:entry.item['品項'],price:Number(entry.item['價格']),qty:entry.qty,riceOption:''});
+        rows.push({category:entry.item['分類'],name:entry.item['品項'],price:Number(entry.item['價格']),qty:entry.qty,riceOption:'',addons:[],spice:false});
         return;
       }
       ensurePortions(entry);
       const groups=new Map();
       entry.portions.forEach(portion=>{
-        const riceOption=`${portion.rice}／${portion.amount}`;
-        const key=riceOption;
-        const current=groups.get(key)||{category:entry.item['分類'],name:entry.item['品項'],price:Number(entry.item['價格']),qty:0,riceOption};
+        const parts=[];
+        if(portion.shellPasta)parts.push('義大利貝殼麵');
+        else parts.push(portion.rice,portion.amount);
+        if(portion.spice)parts.push('加辣（小魚干辣椒）');
+        const addons=[];
+        const drinkItem=portion.drink?drinkAddons().find(item=>item['品項']===portion.drink):null;
+        if(drinkItem){parts.push('加購：'+drinkDisplayName(drinkItem['品項']));addons.push({name:drinkItem['品項'],price:Number(drinkItem['價格']||0)});}
+        if(portion.shellPasta){const shell=shellPastaAddon();if(shell)addons.push({name:shell['品項'],price:Number(shell['價格']||0)});}
+        const riceOption=parts.join('／');
+        const price=Number(entry.item['價格'])+addons.reduce((s,a)=>s+a.price,0);
+        const key=riceOption+'|'+price;
+        const current=groups.get(key)||{category:entry.item['分類'],name:entry.item['品項'],price,qty:0,riceOption,addons,spice:!!portion.spice};
         current.qty++;
         groups.set(key,current);
       });
@@ -644,10 +683,9 @@
     });
     return rows;
   }
-  function extraSpiceSelected(){return $('addSpice')?.checked===true;}
   function buildOrderNote(){
     const utensils=$('utensils')?.value||'';
-    return [utensils?'餐具需求：'+utensils:'',extraSpiceSelected()?'辣度：加辣':'',$('note').value.trim()].filter(Boolean).join('\n');
+    return [utensils?'餐具需求：'+utensils:'',$('note').value.trim()].filter(Boolean).join('\n');
   }
   function buildPayload(){
     const selectedPayment=document.querySelector('input[name="paymentMethod"]:checked').value;
@@ -677,9 +715,10 @@
   function submitOrder(utensilsConfirmed=false){
     if(state.submitting||!validate())return;
     if(utensilsConfirmed!==true&&$('utensilsDialog')){$('utensilsDialog').showModal();return}
-    if(buildOrderNote().length>300){toast('餐具、辣度與訂單備註合計請勿超過300字');$('note').focus();return}
+    if(buildOrderNote().length>300){toast('餐具需求與訂單備註合計請勿超過300字');$('note').focus();return}
     const meal=document.querySelector('input[name="mealPeriod"]:checked').value;
-    const confirmText=`請確認送餐資訊：\n\n送餐日期：${displayDeliveryDate(els.deliveryDate.value)}\n餐期：${meal}\n地點：${els.mall.value}｜${els.building.value}｜${els.floor.value}\n櫃位：${$('counterName').value.trim()}\n餐具：${$('utensils')?.value||'未選擇'}\n辣度：${extraSpiceSelected()?'加辣':'不另外加辣'}\n\n確認後送出訂單？`;
+    const spicyCount=spicyPortionCount();
+    const confirmText=`請確認送餐資訊：\n\n送餐日期：${displayDeliveryDate(els.deliveryDate.value)}\n餐期：${meal}\n地點：${els.mall.value}｜${els.building.value}｜${els.floor.value}\n櫃位：${$('counterName').value.trim()}\n餐具：${$('utensils')?.value||'未選擇'}\n加辣：${spicyCount>0?`共 ${spicyCount} 份（小魚干辣椒）`:'無'}\n\n確認後送出訂單？`;
     if(!window.confirm(confirmText))return;
     if(!validate())return;
     if(!state.requestId)state.requestId=makeRequestId();
@@ -865,8 +904,6 @@
   function reorderFromHistory(index){
     const order=state.historyOrders[index];if(!order)return;
     document.querySelectorAll('input[name="mealPeriod"]').forEach(r=>r.checked=false);
-    const defaultSpice=document.querySelector('input[name="extraSpice"][value="default"]');
-    if(defaultSpice)defaultSpice.checked=true;
     state.cart.clear();
     els.menuRoot.querySelectorAll('[data-qty]').forEach(el=>el.textContent='0');
     els.menuRoot.querySelectorAll('[data-options]').forEach(el=>{el.innerHTML='';el.hidden=true});
@@ -879,10 +916,9 @@
       const qty=Math.max(0,Math.floor(Number(row.qty)||0));if(!qty)return;
       const entry=state.cart.get(row.name)||{item,qty:0,portions:[]};
       const riceEnabled=String(item['飯量可選']).toLowerCase()!=='false';
-      const parts=String(row.riceOption||'').split(/[／/]/).map(x=>x.trim()).filter(Boolean);
       for(let n=0;n<qty;n++){
         entry.qty++;
-        if(riceEnabled)entry.portions.push({rice:parts[0]||'紫米飯',amount:parts[1]||'正常飯'});
+        if(riceEnabled)entry.portions.push(portionFromRiceOption(row.riceOption));
       }
       state.cart.set(row.name,entry);
     });
@@ -890,7 +926,7 @@
       const q=document.querySelector(`[data-qty="${cssEsc(name)}"]`);if(q)q.textContent=entry.qty;
       renderPortionOptions(name);
     });
-    enforceAddonLimit(false);updateSummary();
+    enforceSweetPotatoLimit(false);updateSummary();
     stopHistoryAutoRefresh();$('historyDialog').close();
     const first=els.menuRoot.querySelector('.menu-category');if(first)first.scrollIntoView({behavior:'smooth',block:'start'});
     toast(skipped?`已帶入可訂餐點，${skipped} 項目前無法再訂`:'已帶入上次餐點，可再調整後送出');

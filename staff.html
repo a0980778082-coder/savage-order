@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>小野人員工 POS Key 單</title>
   <link rel="manifest" href="manifest.webmanifest?v=405">
-  <link rel="stylesheet" href="staff.css?v=414">
+  <link rel="stylesheet" href="staff.css?v=415">
 </head>
 <body>
   <div id="toast" class="toast" hidden></div>
@@ -31,7 +31,7 @@
     <section id="staffView" hidden>
       <header class="mobile-header">
         <div><div class="eyebrow">小野人餐盒製造所</div><h1>今日 POS Key 單</h1></div>
-        <div class="header-actions"><button id="notifyBtn" class="ghost notify-btn">開啟通知</button><button id="focusModeBtn" class="ghost">專注模式</button><button id="settlementBtn" class="ghost settlement-btn">💰 每日結帳</button><button id="mallOrderingBtn" class="ghost" type="button">百貨接單管理</button><button id="businessBtn" class="ghost">營業公告</button><button id="deliveryBtn" class="ghost">🚗 智慧配送</button><button id="inventoryBtn" class="ghost">商品庫存</button><button id="logoutBtn" class="ghost">登出</button></div>
+        <div class="header-actions"><button id="notifyBtn" class="ghost notify-btn">開啟通知</button><button id="focusModeBtn" class="ghost">專注模式</button><button id="settlementBtn" class="ghost settlement-btn">💰 每日結帳</button><button id="mallOrderingBtn" class="ghost" type="button">百貨接單管理</button><button id="businessBtn" class="ghost">營業公告</button><button id="deliveryBtn" class="ghost">🚗 智慧配送</button><button id="inventoryBtn" class="ghost">商品庫存</button><button id="wishesBtn" class="ghost" type="button">🌟 配菜許願</button><button id="logoutBtn" class="ghost">登出</button></div>
       </header>
 
       <section id="mealRequests" class="panel" hidden aria-live="polite"></section>
@@ -99,6 +99,24 @@
     </section>
   </main>
   <dialog id="inventoryDialog" class="inventory-dialog"><div class="inventory-head"><div><h2>商品與庫存管理</h2><p>停售、今日售完與補貨會立即影響客人點餐頁</p></div><button id="closeInventoryBtn" class="ghost">關閉</button></div><div class="inventory-tools"><input id="inventorySearch" type="search" placeholder="搜尋商品"><button id="restockAllBtn" class="primary">一鍵補齊限量品</button></div><div id="inventoryList" class="inventory-list"></div></dialog>
+
+  <dialog id="wishesDialog" class="inventory-dialog wishes-dialog">
+    <div class="inventory-head">
+      <div><h2>🌟 配菜許願池</h2><p>客人許願的配菜都在這裡（最新在前）；處理後請更新狀態與備註。</p></div>
+      <button id="closeWishesBtn" class="ghost" type="button">關閉</button>
+    </div>
+    <div class="inventory-tools">
+      <select id="wishStatusFilter">
+        <option value="">全部狀態</option>
+        <option value="待評估">待評估</option>
+        <option value="已採納">已採納</option>
+        <option value="不採納">不採納</option>
+        <option value="已處理">已處理</option>
+      </select>
+      <button id="refreshWishesBtn" class="primary" type="button">重新整理</button>
+    </div>
+    <div id="wishList" class="inventory-list"></div>
+  </dialog>
 
 
   <dialog id="businessDialog" class="business-dialog">
@@ -200,6 +218,6 @@
   </dialog>
 
   <script src="config.js?v=405"></script>
-  <script src="staff.js?v=417-mall-chips"></script>
+  <script src="staff.js?v=418-wishes"></script>
 </body>
 </html>
