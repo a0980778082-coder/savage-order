@@ -344,3 +344,18 @@ body.focus-mode .cancel-order-btn{
 #mealRequests{padding:16px;background:#fff8e7;border:1px solid #e2c780;border-radius:16px;margin-bottom:16px}
 #mealRequests article{padding:16px;margin-top:12px;background:#fff;border-radius:10px;overflow-wrap:anywhere}
 #mealRequests p{line-height:1.6}
+
+/* v38 飲料加購改攤開點選片（取代下拉選單，選項一眼可見） */
+.portion-drink{grid-column:2/4;display:grid;gap:5px}
+.portion-drink-title{font-size:12px;font-weight:850;color:#657b80}
+.drink-chips{display:flex;flex-wrap:wrap;gap:7px}
+.portion-row label.drink-chip{display:block;position:relative;cursor:pointer}
+.drink-chip input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.portion-row .drink-chip span{display:flex;align-items:center;min-height:42px;padding:8px 13px;border:1.5px solid #ccdfe2;border-radius:999px;background:#fff;font-size:14px;font-weight:850;color:#17363d;white-space:nowrap}
+.portion-row .drink-chip input:checked+span{background:#2b6973;border-color:#2b6973;color:#fff}
+.portion-row .drink-chip input:focus-visible+span{outline:2px solid #85bcc5;outline-offset:2px}
+@media(max-width:640px){
+  .portion-drink{grid-column:1/-1}
+  .drink-chips .drink-chip{flex:1 1 auto}
+  .portion-row .drink-chip span{justify-content:center}
+}

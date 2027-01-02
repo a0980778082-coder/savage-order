@@ -356,10 +356,12 @@
   function drinkSelect(value,name,index){
     const drinks=drinkAddons();
     if(!drinks.length)return '';
-    return `<label><span>加購飲料</span><select data-portion-custom="drink" data-name="${escAttr(name)}" data-index="${index}">
-      <option value="" ${!value?'selected':''}>不加購</option>
-      ${drinks.map(item=>`<option value="${escAttr(item['品項'])}" ${value===item['品項']?'selected':''}>${esc(drinkDisplayName(item['品項']))} +$${Number(item['價格']||0)}</option>`).join('')}
-    </select></label>`;
+    const group=`portion-drink-${index}-${name}`;
+    const chip=(val,label)=>`<label class="drink-chip"><input type="radio" name="${escAttr(group)}" data-portion-custom="drink" data-name="${escAttr(name)}" data-index="${index}" value="${escAttr(val)}" ${value===val?'checked':''}><span>${esc(label)}</span></label>`;
+    return `<div class="portion-drink"><span class="portion-drink-title">加購飲料</span><div class="drink-chips">
+      ${chip('','不加購')}
+      ${drinks.map(item=>chip(item['品項'],`${drinkDisplayName(item['品項'])} +$${Number(item['價格']||0)}`)).join('')}
+    </div></div>`;
   }
   function renderPortionOptions(name){
     const entry=state.cart.get(name),box=document.querySelector(`[data-options="${cssEsc(name)}"]`);
