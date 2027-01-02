@@ -290,8 +290,18 @@
   function shellPastaAddon(){
     return addonCatalog().find(item=>String(item['品項']||'').includes('貝殼麵'))||null;
   }
+  // 主食替換：貝殼麵與菇菇炊飯同屬「換主食」，彼此二擇一，且不列入飲料加購。
+  function stapleKind(item){
+    const n=String((item&&item['品項'])||'');
+    if(n.includes('貝殼麵'))return 'shell';
+    if(n.includes('炊飯'))return 'mushroom';
+    return null;
+  }
+  function mushroomRiceAddon(){
+    return addonCatalog().find(item=>stapleKind(item)==='mushroom')||null;
+  }
   function drinkAddons(){
-    return addonCatalog().filter(item=>!String(item['品項']||'').includes('貝殼麵'));
+    return addonCatalog().filter(item=>!stapleKind(item));
   }
   function drinkDisplayName(fullName){
     // 「加購 A.冷泡青茶」→「冷泡青茶」
@@ -307,13 +317,18 @@
       const shell=shellPastaAddon();
       if(shell)extra+=Number(shell['價格']||0);
     }
+    if(portion.mushroomRice){
+      const mush=mushroomRiceAddon();
+      if(mush)extra+=Number(mush['價格']||0);
+    }
     return extra;
   }
   function portionFromRiceOption(riceOption){
     // 歷史訂單「再訂一次」用：把飯量/客製文字還原成逐份設定；舊訂單只有飯種/飯量也能相容。
-    const portion={rice:'紫米飯',amount:'正常飯',spice:false,drink:'',shellPasta:false};
+    const portion={rice:'紫米飯',amount:'正常飯',spice:false,drink:'',shellPasta:false,mushroomRice:false};
     const segments=String(riceOption||'').split('／').map(x=>x.trim()).filter(Boolean);
     if(segments[0]==='義大利貝殼麵'){portion.shellPasta=true;segments.shift();}
+    else if(segments[0]==='菇菇炊飯'){portion.mushroomRice=true;segments.shift();}
     else{
       if(segments[0])portion.rice=segments.shift();
       if(segments[0]&&['正常飯','半飯','無飯'].includes(segments[0]))portion.amount=segments.shift();
@@ -329,9 +344,9 @@
   }
   function ensurePortions(entry){
     if(!Array.isArray(entry.portions))entry.portions=[];
-    while(entry.portions.length<entry.qty)entry.portions.push({rice:'紫米飯',amount:'正常飯',spice:false,drink:'',shellPasta:false});
+    while(entry.portions.length<entry.qty)entry.portions.push({rice:'紫米飯',amount:'正常飯',spice:false,drink:'',shellPasta:false,mushroomRice:false});
     if(entry.portions.length>entry.qty)entry.portions.length=entry.qty;
-    entry.portions.forEach(portion=>{portion.spice=!!portion.spice;portion.drink=portion.drink||'';portion.shellPasta=!!portion.shellPasta;});
+    entry.portions.forEach(portion=>{portion.spice=!!portion.spice;portion.drink=portion.drink||'';portion.shellPasta=!!portion.shellPasta;portion.mushroomRice=!!portion.mushroomRice;if(portion.shellPasta&&portion.mushroomRice)portion.mushroomRice=false;});
     return entry;
   }
   function riceSelect(value,name,index,disabled){
@@ -370,17 +385,20 @@
     box.hidden=entry.qty===0;
     if(entry.qty===0){box.innerHTML='';return}
     const shell=shellPastaAddon();
+    const mush=mushroomRiceAddon();
     box.innerHTML=`<div class="portion-options-head">
       <div><strong>每份餐盒設定</strong><small>${entry.qty>1?'每一份都可以選不同飯種、飯量、辣度與加購':'請選擇這份餐盒的飯種、飯量、辣度與加購'}</small></div>
       ${entry.qty>1?`<button type="button" class="apply-all-rice" data-portion-action="apply-all" data-name="${escAttr(name)}">全部套用第1份</button>`:''}
     </div>
     <div class="portion-list">${entry.portions.map((portion,index)=>`<div class="portion-row">
       <div class="portion-number">第 ${index+1} 份</div>
-      <label><span>飯種</span>${riceSelect(portion.rice,name,index,portion.shellPasta)}</label>
-      <label><span>飯量</span>${amountSelect(portion.amount,name,index,portion.shellPasta)}</label>
+      <label><span>飯種</span>${riceSelect(portion.rice,name,index,portion.shellPasta||portion.mushroomRice)}</label>
+      <label><span>飯量</span>${amountSelect(portion.amount,name,index,portion.shellPasta||portion.mushroomRice)}</label>
       <label><span>辣度</span>${spiceSelect(portion.spice,name,index)}</label>
       ${drinkSelect(portion.drink,name,index)}
-      ${shell?`<label class="portion-shell"><input type="checkbox" data-portion-custom="shellPasta" data-name="${escAttr(name)}" data-index="${index}" ${portion.shellPasta?'checked':''}><span>換義大利貝殼麵 +$${Number(shell['價格']||0)}</span></label>`:''}
+      ${mush?`<label class="portion-shell"><input type="checkbox" data-portion-custom="mushroomRice" data-name="${escAttr(name)}" data-index="${index}" ${portion.mushroomRice?'checked':''} ${portion.shellPasta?'disabled':''}><span>換菇菇炊飯 +$${Number(mush['價格']||0)}</span></label>`:''}
+      ${shell?`<label class="portion-shell"><input type="checkbox" data-portion-custom="shellPasta" data-name="${escAttr(name)}" data-index="${index}" ${portion.shellPasta?'checked':''} ${portion.mushroomRice?'disabled':''}><span>換義大利貝殼麵 +$${Number(shell['價格']||0)}</span></label>`:''}
+      ${(mush&&shell)?`<div class="portion-staple-note">換主食只能選一種</div>`:''}
     </div>`).join('')}</div>`;
   }
   // Sweet potato promotions have their own allowance, including economic bentos.
@@ -463,12 +481,13 @@
     const index=Number(sel.dataset.index);if(!entry.portions[index])return;
     const field=sel.dataset.portionCustom;
     if(field==='spice')entry.portions[index].spice=sel.value==='true';
-    else if(field==='shellPasta')entry.portions[index].shellPasta=sel.checked===true;
+    else if(field==='shellPasta'){entry.portions[index].shellPasta=sel.checked===true;if(sel.checked)entry.portions[index].mushroomRice=false;}
+    else if(field==='mushroomRice'){entry.portions[index].mushroomRice=sel.checked===true;if(sel.checked)entry.portions[index].shellPasta=false;}
     else entry.portions[index][field]=sel.value;
     state.cart.set(sel.dataset.name,entry);
-    // 換主食會停用/啟用該份的飯種與飯量，重繪該品項的逐份面板。
-    if(field==='shellPasta')renderPortionOptions(sel.dataset.name);
-    if(field==='drink'||field==='shellPasta')updateSummary();
+    // 換主食（貝殼麵／菇菇炊飯二擇一）會停用/啟用該份的飯種與飯量，重繪該品項的逐份面板。
+    if(field==='shellPasta'||field==='mushroomRice')renderPortionOptions(sel.dataset.name);
+    if(field==='drink'||field==='shellPasta'||field==='mushroomRice')updateSummary();
   }
   function onUnitActionClick(e){
     const btn=e.target.closest('[data-portion-action="apply-all"]');if(!btn)return;
@@ -651,6 +670,7 @@
       for(const portion of entry.portions){
         if(portion.drink&&!drinkAddons().some(item=>item['品項']===portion.drink)){toast('加購飲料選項已變更，請重新選擇');return false}
         if(portion.shellPasta&&!shellPastaAddon()){toast('換主食選項已變更，請重新選擇');return false}
+        if(portion.mushroomRice&&!mushroomRiceAddon()){toast('換主食選項已變更，請重新選擇');return false}
       }
     }
     return true;
@@ -668,12 +688,14 @@
       entry.portions.forEach(portion=>{
         const parts=[];
         if(portion.shellPasta)parts.push('義大利貝殼麵');
+        else if(portion.mushroomRice)parts.push('菇菇炊飯');
         else parts.push(portion.rice,portion.amount);
         if(portion.spice)parts.push('加辣（小魚干辣椒）');
         const addons=[];
         const drinkItem=portion.drink?drinkAddons().find(item=>item['品項']===portion.drink):null;
         if(drinkItem){parts.push('加購：'+drinkDisplayName(drinkItem['品項']));addons.push({name:drinkItem['品項'],price:Number(drinkItem['價格']||0)});}
         if(portion.shellPasta){const shell=shellPastaAddon();if(shell)addons.push({name:shell['品項'],price:Number(shell['價格']||0)});}
+        else if(portion.mushroomRice){const mush=mushroomRiceAddon();if(mush)addons.push({name:mush['品項'],price:Number(mush['價格']||0)});}
         const riceOption=parts.join('／');
         const price=Number(entry.item['價格'])+addons.reduce((s,a)=>s+a.price,0);
         const key=riceOption+'|'+price;

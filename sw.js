@@ -1,10 +1,10 @@
-const CACHE = 'savage-order-v419';
+const CACHE = 'savage-order-v420';
 
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=418',
-  './app.js?v=424',
+  './styles.css?v=419',
+  './app.js?v=425',
   './pwa.js?v=412',
   './config.js?v=407',
   './manifest.webmanifest?v=401'
